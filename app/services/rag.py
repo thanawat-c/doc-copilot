@@ -13,6 +13,7 @@ from sentence_transformers import CrossEncoder, SentenceTransformer
 
 from app.core.config import LLMSettings, load_llm_settings, load_settings
 from app.core.db import get_connection
+from app.core.telemetry import TokenUsage
 from app.services.retrieval import ChunkHit, retrieve_context
 from app.services.text_utils import build_stopwords
 
@@ -153,6 +154,7 @@ def generate_answer(
     query: str,
     hits: list[ChunkHit],
     history: list | None = None,
+    usage: TokenUsage | None = None,
 ) -> GenerationResult:
     """ส่ง Context เข้า LLM แบบ Structured Outputs พร้อมสลับ Fallback อัตโนมัติถ้าโมเดลหลักพัง"""
     if not hits:
@@ -189,7 +191,9 @@ def generate_answer(
             if parsed is None:
                 raise ValueError(f"โมเดล {model_name} ไม่ได้ส่งผลลัพธ์ตาม Schema ที่กำหนด")
 
-            usage = completion.usage
+            resp_usage = completion.usage
+            if usage is not None and resp_usage is not None:
+                usage.add(resp_usage.prompt_tokens, resp_usage.completion_tokens)
             verified = verify_citations(parsed.citations, hits) if parsed.is_sufficient else []
 
             return GenerationResult(
@@ -198,8 +202,8 @@ def generate_answer(
                 model_used=model_name,
                 used_fallback=(attempt > 0),
                 latency_ms=elapsed_ms,
-                prompt_tokens=usage.prompt_tokens if usage else None,
-                completion_tokens=usage.completion_tokens if usage else None,
+                prompt_tokens=resp_usage.prompt_tokens if resp_usage else None,
+                completion_tokens=resp_usage.completion_tokens if resp_usage else None,
             )
         except Exception as err:
             last_error = err
@@ -237,6 +241,7 @@ def rewrite_query(
     llm_cfg: LLMSettings,
     query: str,
     history: list | None = None,
+    usage: TokenUsage | None = None,
 ) -> tuple[str, bool]:
     """ปรับคำถามให้ค้นเจอแม่นขึ้น (รองรับประวัติสนทนา Multi-turn) หากล้มเหลวให้คืนคำถามเดิม"""
     if not llm_cfg.enable_query_rewrite:
@@ -260,6 +265,9 @@ def rewrite_query(
             ],
             response_format=RewrittenQuery,
         )
+        resp_usage = completion.usage
+        if usage is not None and resp_usage is not None:
+            usage.add(resp_usage.prompt_tokens, resp_usage.completion_tokens)
         parsed = completion.choices[0].message.parsed
         if parsed and parsed.rewritten_query.strip():
             return parsed.rewritten_query.strip(), True
@@ -315,6 +323,7 @@ async def stream_answer(
     query: str,
     hits: list[ChunkHit],
     history: list | None = None,
+    usage: TokenUsage | None = None,
 ) -> AsyncIterator[dict]:
     """ทยอยส่งคำตอบจาก LLM ทีละชิ้น พร้อมสลับโมเดลสำรองอัตโนมัติ (เฉพาะก่อนส่งตัวแรก)"""
     if not hits:
@@ -338,6 +347,8 @@ async def stream_answer(
         t0 = time.perf_counter()
         emitted_any = False
         collected: list[str] = []
+        stream_prompt_tokens = 0
+        stream_completion_tokens = 0
         try:
             stream = await async_client.chat.completions.create(
                 model=model_name,
@@ -347,8 +358,14 @@ async def stream_answer(
                     {"role": "user", "content": user_message},
                 ],
                 stream=True,
+                stream_options={"include_usage": True},
             )
             async for chunk in stream:
+                chunk_usage = getattr(chunk, "usage", None)
+                if chunk_usage is not None:
+                    # เก็บยอดสะสมล่าสุดของสตรีมนี้ไว้ชั่วคราว (Gemini ส่ง cumulative มาทุก chunk)
+                    stream_prompt_tokens = int(chunk_usage.prompt_tokens or 0)
+                    stream_completion_tokens = int(chunk_usage.completion_tokens or 0)
                 if not chunk.choices:
                     continue
                 delta_text = chunk.choices[0].delta.content
@@ -384,6 +401,10 @@ async def stream_answer(
                         "message": f"โมเดล {model_name} ล้มเหลว กำลังสลับไป {models_to_try[attempt + 1]}...",
                     },
                 }
+        finally:
+            # บวกยอดจริงของสตรีมนี้เข้า usage เพียงครั้งเดียว (ไม่ทับยอดของ rewrite_query และยังได้ยอดแม้โดนกด Stop)
+            if usage is not None and (stream_prompt_tokens or stream_completion_tokens):
+                usage.add(stream_prompt_tokens, stream_completion_tokens)
 
     yield {"event": "error", "data": {"message": f"โมเดลทั้งหมดล้มเหลว: {last_error}"}}
 
