@@ -15,6 +15,14 @@ from app.core.resources import AppResources
 from app.services.memory import ensure_chat_tables
 from app.services.text_utils import build_stopwords
 
+import logging
+import time
+import uuid
+from fastapi import Request
+
+from app.core.logging import log_event, request_id_ctx, setup_logging
+
+setup_logging()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -77,3 +85,39 @@ app.include_router(health.router)
 app.include_router(auth.router)
 app.include_router(sessions.router)
 app.include_router(chat.router)
+
+
+@app.middleware("http")
+async def request_context_middleware(request: Request, call_next):
+    # ถ้า Client/Proxy ส่ง X-Request-ID มาให้ใช้ต่อ ถ้าไม่มีให้สุ่มใหม่
+    req_id = request.headers.get("X-Request-ID") or f"req_{uuid.uuid4().hex[:8]}"
+    token = request_id_ctx.set(req_id)
+    start = time.perf_counter()
+
+    try:
+        response = await call_next(request)
+    except Exception:
+        duration_ms = round((time.perf_counter() - start) * 1000, 1)
+        log_event(
+            "http_request_error",
+            level=logging.ERROR,
+            method=request.method,
+            path=request.url.path,
+            duration_ms=duration_ms,
+        )
+        raise
+    else:
+        duration_ms = round((time.perf_counter() - start) * 1000, 1)
+        # ส่งบัตรคิวกลับไปใน Header ด้วย เผื่อผู้ใช้แคปมาแจ้งบั๊ก
+        response.headers["X-Request-ID"] = req_id
+        log_event(
+            "http_request",
+            method=request.method,
+            path=request.url.path,
+            status_code=response.status_code,
+            duration_ms=duration_ms,
+        )
+        return response
+    finally:
+        # เคลียร์กระเป๋าเสื้อหลังจบ Request เสมอ
+        request_id_ctx.reset(token)
