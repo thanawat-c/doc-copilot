@@ -7,6 +7,7 @@ from dataclasses import dataclass
 MODEL_PRICING_PER_1M: dict[str, tuple[float, float]] = {
     "gemini-2.5-flash": (0.30, 2.50),
     "gemini-2.5-flash-lite": (0.10, 0.40),
+    "gemini-3.5-flash-lite": (0.10, 0.40),
 }
 
 @dataclass

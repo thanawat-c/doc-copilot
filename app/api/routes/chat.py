@@ -112,7 +112,8 @@ async def ask(
         _prepare_session_and_history, res, body.session_id, user.user_id, body.query
     )
 
-    if body.use_rewrite:
+    # ข้าม rewrite ในรอบแรกของห้องใหม่ (history ว่าง) เพื่อลด latency และโอกาสโดน 429
+    if body.use_rewrite and history:
         t_rw = time.perf_counter()
         search_query, was_rewritten = await asyncio.to_thread(
             rewrite_query, res.openai_client, res.llm_cfg, body.query, history, usage
@@ -240,7 +241,8 @@ async def ask_stream(
                 },
             )
 
-            if body.use_rewrite:
+            # ข้าม rewrite ในรอบแรกของห้องใหม่ (history ว่าง) เพื่อลด latency และโอกาสโดน 429
+            if body.use_rewrite and history:
                 yield _format_sse("status", {"step": "rewrite", "message": "กำลังปรับปรุงคำค้นหา..."})
                 t_rw = time.perf_counter()
                 search_query, was_rewritten = await asyncio.to_thread(

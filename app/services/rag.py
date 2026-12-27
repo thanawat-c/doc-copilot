@@ -3,16 +3,18 @@ from __future__ import annotations
 from typing import AsyncIterator
 from openai import AsyncOpenAI, OpenAI
 
+import logging
 import re
 import time
 from dataclasses import dataclass
 
-from openai import OpenAI
+from openai import BadRequestError, OpenAI
 from pydantic import BaseModel, Field
 from sentence_transformers import CrossEncoder, SentenceTransformer
 
 from app.core.config import LLMSettings, load_llm_settings, load_settings
 from app.core.db import get_connection
+from app.core.logging import log_event
 from app.core.telemetry import TokenUsage
 from app.services.retrieval import ChunkHit, retrieve_context
 from app.services.text_utils import build_stopwords
@@ -177,6 +179,11 @@ def generate_answer(
     for attempt, model_name in enumerate(models_to_try):
         t0 = time.perf_counter()
         try:
+            extra_kwargs = (
+                {"reasoning_effort": llm_cfg.reasoning_effort}
+                if llm_cfg.reasoning_effort
+                else {}
+            )
             completion = client.beta.chat.completions.parse(
                 model=model_name,
                 temperature=0.0,
@@ -185,6 +192,7 @@ def generate_answer(
                     {"role": "user", "content": user_message},
                 ],
                 response_format=RAGAnswer,
+                **extra_kwargs,
             )
             elapsed_ms = (time.perf_counter() - t0) * 1000
             parsed = completion.choices[0].message.parsed
@@ -207,9 +215,15 @@ def generate_answer(
             )
         except Exception as err:
             last_error = err
-            print(f"  [!] โมเดล '{model_name}' ล้มเหลว ({type(err).__name__}: {err})")
-            if attempt + 1 < len(models_to_try):
-                print(f"  [->] กำลังสลับไปใช้โมเดลสำรอง '{models_to_try[attempt + 1]}'...")
+            log_event(
+                "llm_generate_error",
+                level=logging.WARNING,
+                model=model_name,
+                reasoning_effort=llm_cfg.reasoning_effort,
+                attempt=attempt + 1,
+                error_type=type(err).__name__,
+                error=str(err)[:200],
+            )
 
     raise RuntimeError(f"โมเดลทั้งหมดล้มเหลว: {last_error}") from last_error
 
@@ -256,15 +270,42 @@ def rewrite_query(
         user_content = query
 
     try:
-        completion = client.beta.chat.completions.parse(
-            model=llm_cfg.rewrite_model,
-            temperature=0.0,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_content},
-            ],
-            response_format=RewrittenQuery,
+        extra_kwargs = (
+            {"reasoning_effort": llm_cfg.rewrite_reasoning_effort}
+            if llm_cfg.rewrite_reasoning_effort
+            else {}
         )
+        try:
+            completion = client.beta.chat.completions.parse(
+                model=llm_cfg.rewrite_model,
+                temperature=0.0,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_content},
+                ],
+                response_format=RewrittenQuery,
+                **extra_kwargs,
+            )
+        except BadRequestError as err:
+            if not extra_kwargs:
+                raise
+            log_event(
+                "llm_reasoning_fallback",
+                level=logging.WARNING,
+                step="rewrite",
+                model=llm_cfg.rewrite_model,
+                reasoning_effort=llm_cfg.rewrite_reasoning_effort,
+                error=str(err)[:200],
+            )
+            completion = client.beta.chat.completions.parse(
+                model=llm_cfg.rewrite_model,
+                temperature=0.0,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_content},
+                ],
+                response_format=RewrittenQuery,
+            )
         resp_usage = completion.usage
         if usage is not None and resp_usage is not None:
             usage.add(resp_usage.prompt_tokens, resp_usage.completion_tokens)
@@ -272,9 +313,13 @@ def rewrite_query(
         if parsed and parsed.rewritten_query.strip():
             return parsed.rewritten_query.strip(), True
     except Exception as err:
-        print(
-            f"  [!] Query Rewrite ล้มเหลว (model={llm_cfg.rewrite_model!r}, "
-            f"{type(err).__name__}: {err}) -> ใช้คำถามเดิมแทน"
+        log_event(
+            "llm_rewrite_error",
+            level=logging.WARNING,
+            model=llm_cfg.rewrite_model,
+            reasoning_effort=llm_cfg.rewrite_reasoning_effort,
+            error_type=type(err).__name__,
+            error=str(err)[:200],
         )
 
     return query, False
@@ -350,16 +395,44 @@ async def stream_answer(
         stream_prompt_tokens = 0
         stream_completion_tokens = 0
         try:
-            stream = await async_client.chat.completions.create(
-                model=model_name,
-                temperature=0.0,
-                messages=[
-                    {"role": "system", "content": STREAM_SYSTEM_PROMPT},
-                    {"role": "user", "content": user_message},
-                ],
-                stream=True,
-                stream_options={"include_usage": True},
+            extra_kwargs = (
+                {"reasoning_effort": llm_cfg.reasoning_effort}
+                if llm_cfg.reasoning_effort
+                else {}
             )
+            try:
+                stream = await async_client.chat.completions.create(
+                    model=model_name,
+                    temperature=0.0,
+                    messages=[
+                        {"role": "system", "content": STREAM_SYSTEM_PROMPT},
+                        {"role": "user", "content": user_message},
+                    ],
+                    stream=True,
+                    stream_options={"include_usage": True},
+                    **extra_kwargs,
+                )
+            except BadRequestError as err:
+                if not extra_kwargs:
+                    raise
+                log_event(
+                    "llm_reasoning_fallback",
+                    level=logging.WARNING,
+                    step="stream",
+                    model=model_name,
+                    reasoning_effort=llm_cfg.reasoning_effort,
+                    error=str(err)[:200],
+                )
+                stream = await async_client.chat.completions.create(
+                    model=model_name,
+                    temperature=0.0,
+                    messages=[
+                        {"role": "system", "content": STREAM_SYSTEM_PROMPT},
+                        {"role": "user", "content": user_message},
+                    ],
+                    stream=True,
+                    stream_options={"include_usage": True},
+                )
             async for chunk in stream:
                 chunk_usage = getattr(chunk, "usage", None)
                 if chunk_usage is not None:
@@ -389,6 +462,16 @@ async def stream_answer(
             return
         except Exception as err:
             last_error = err
+            log_event(
+                "llm_stream_error",
+                level=logging.WARNING,
+                model=model_name,
+                reasoning_effort=llm_cfg.reasoning_effort,
+                attempt=attempt + 1,
+                emitted_any=emitted_any,
+                error_type=type(err).__name__,
+                error=str(err)[:200],
+            )
             if emitted_any:
                 # เริ่มส่งคำตอบไปแล้ว สลับโมเดลกลางประโยคไม่ได้ -> แจ้ง error ให้ฝั่ง client รู้
                 yield {"event": "error", "data": {"message": f"สตรีมขัดข้องกลางทาง: {err}"}}

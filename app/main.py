@@ -50,11 +50,13 @@ async def lifespan(app: FastAPI):
         base_url=llm_cfg.base_url,
         api_key=llm_cfg.api_key,
         timeout=llm_cfg.timeout_sec,
+        max_retries=llm_cfg.max_retries,
     )
     async_openai_client = AsyncOpenAI(
         base_url=llm_cfg.base_url,
         api_key=llm_cfg.api_key,
         timeout=llm_cfg.timeout_sec,
+        max_retries=llm_cfg.max_retries,
     )
 
     app.state.res = AppResources(

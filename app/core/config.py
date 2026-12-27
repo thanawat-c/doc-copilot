@@ -128,6 +128,19 @@ class LLMSettings:
     rewrite_model: str
     enable_query_rewrite: bool
     timeout_sec: float
+    reasoning_effort: str | None
+    rewrite_reasoning_effort: str | None
+    max_retries: int
+
+
+def _env_effort(name: str, default: str | None) -> str | None:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    val = raw.strip().lower()
+    if val in {"", "default"}:
+        return None
+    return val
 
 
 def load_llm_settings() -> LLMSettings:
@@ -144,4 +157,7 @@ def load_llm_settings() -> LLMSettings:
         rewrite_model=rewrite_model,
         enable_query_rewrite=_env_bool("ENABLE_QUERY_REWRITE", True),
         timeout_sec=_env_float("LLM_TIMEOUT_SEC", 30.0),
+        reasoning_effort=_env_effort("LLM_REASONING_EFFORT", "none"),
+        rewrite_reasoning_effort=_env_effort("LLM_REWRITE_REASONING_EFFORT", "none"),
+        max_retries=_env_int("LLM_MAX_RETRIES", 0),
     )
