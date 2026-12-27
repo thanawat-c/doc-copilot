@@ -1,0 +1,15 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: doccopilot-db
+    environment:
+      POSTGRES_USER: doccopilot
+      POSTGRES_PASSWORD: doccopilot
+      POSTGRES_DB: doccopilot
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+volumes:
+  pgdata:

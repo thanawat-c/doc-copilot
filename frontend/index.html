@@ -1,0 +1,1250 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DocCopilot — RAG Streaming Chat</title>
+  <style>
+    :root {
+      --bg: #f6f7fb;
+      --surface: #ffffff;
+      --sidebar-bg: #111827;
+      --sidebar-hover: #1f2937;
+      --sidebar-active: #2563eb;
+      --sidebar-text: #e5e7eb;
+      --sidebar-muted: #9ca3af;
+      --sidebar-border: #1f2937;
+      --border: #e5e7eb;
+      --text: #111827;
+      --muted: #6b7280;
+      --primary: #2563eb;
+      --primary-soft: #eff6ff;
+      --badge-bg: #dbeafe;
+      --badge-text: #1d4ed8;
+      --error-bg: #fef2f2;
+      --error-text: #b91c1c;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans Thai", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    .app-shell {
+      display: flex;
+      height: 100vh;
+      width: 100%;
+    }
+
+    /* --- Left Sidebar (ChatGPT-style) --- */
+    .sidebar {
+      width: 270px;
+      flex-shrink: 0;
+      background: var(--sidebar-bg);
+      color: var(--sidebar-text);
+      display: flex;
+      flex-direction: column;
+      border-right: 1px solid var(--sidebar-border);
+      transition: transform 0.2s ease;
+      z-index: 30;
+    }
+    .sidebar-top {
+      padding: 14px;
+      border-bottom: 1px solid var(--sidebar-border);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .sidebar-brand {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-weight: 700;
+      font-size: 1rem;
+      color: #ffffff;
+    }
+    .sidebar-close-btn {
+      display: none;
+      background: transparent;
+      border: none;
+      color: var(--sidebar-muted);
+      font-size: 1.25rem;
+      cursor: pointer;
+      padding: 2px 6px;
+    }
+    .new-chat-btn {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid #374151;
+      border-radius: 10px;
+      background: #1f2937;
+      color: #ffffff;
+      font-size: 0.88rem;
+      font-weight: 600;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    .new-chat-btn:hover {
+      background: #374151;
+      border-color: #4b5563;
+    }
+
+    .sidebar-label {
+      padding: 12px 16px 6px;
+      font-size: 0.72rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--sidebar-muted);
+    }
+    .session-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 4px 10px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .session-empty {
+      padding: 14px 10px;
+      font-size: 0.8rem;
+      line-height: 1.5;
+      color: var(--sidebar-muted);
+      text-align: center;
+    }
+    .session-item {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 9px 10px;
+      border-radius: 9px;
+      cursor: pointer;
+      color: var(--sidebar-text);
+      transition: background 0.12s ease;
+      position: relative;
+    }
+    .session-item:hover { background: var(--sidebar-hover); }
+    .session-item.active {
+      background: rgba(37, 99, 235, 0.25);
+      outline: 1px solid rgba(96, 165, 250, 0.45);
+      color: #ffffff;
+    }
+    .session-info {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .session-title {
+      font-size: 0.84rem;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .session-time {
+      font-size: 0.7rem;
+      color: var(--sidebar-muted);
+    }
+    .session-del-btn {
+      opacity: 0;
+      background: transparent;
+      border: none;
+      color: var(--sidebar-muted);
+      font-size: 1rem;
+      line-height: 1;
+      padding: 4px 6px;
+      border-radius: 6px;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
+    }
+    .session-item:hover .session-del-btn,
+    .session-item.active .session-del-btn { opacity: 1; }
+    .session-del-btn:hover {
+      background: rgba(239, 68, 68, 0.2);
+      color: #fca5a5;
+    }
+
+    .sidebar-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.45);
+      z-index: 25;
+    }
+    .sidebar-backdrop.show { display: block; }
+
+    /* --- Right Main Column --- */
+    .main-area {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+    }
+
+    .auth-bar {
+      background: #f8fafc;
+      border-bottom: 1px solid var(--border);
+      padding: 10px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      font-size: 0.85rem;
+    }
+    .auth-status {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .role-badge {
+      display: inline-block;
+      font-size: 0.75rem;
+      font-weight: 700;
+      padding: 2px 9px;
+      border-radius: 999px;
+      text-transform: uppercase;
+      letter-spacing: 0.02em;
+    }
+    .role-badge.role-guest { background: #dcfce7; color: #15803d; }
+    .role-badge.role-student { background: #dbeafe; color: #1d4ed8; }
+    .role-badge.role-staff { background: #fee2e2; color: #b91c1c; }
+    .auth-user { font-weight: 600; color: var(--text); }
+    .auth-right { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+    .auth-form {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .auth-form input {
+      padding: 6px 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 0.82rem;
+      width: 128px;
+      outline: none;
+      background: var(--surface);
+    }
+    .auth-form input:focus { border-color: var(--primary); }
+    .auth-btn {
+      padding: 6px 12px;
+      border: none;
+      border-radius: 8px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .auth-btn.login-btn { background: var(--primary); color: #ffffff; }
+    .auth-btn.login-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .auth-btn.logout-btn { background: #e5e7eb; color: #1f2937; }
+    .auth-btn.logout-btn:hover { background: #d1d5db; }
+    .auth-hint { font-size: 0.75rem; color: var(--muted); }
+    .auth-error { font-size: 0.78rem; color: var(--error-text); display: none; }
+    .auth-error.show { display: block; }
+
+    header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .header-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .menu-btn {
+      display: none;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 5px 10px;
+      font-size: 1rem;
+      cursor: pointer;
+      color: var(--text);
+    }
+    .brand { font-weight: 700; font-size: 1.02rem; display: flex; align-items: center; gap: 8px; }
+    .pill {
+      font-size: 0.74rem;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--primary-soft);
+      color: var(--primary);
+    }
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 0.86rem;
+      color: var(--muted);
+    }
+    .controls label { display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; }
+
+    .samples {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 20px;
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+    }
+    .sample-btn {
+      flex-shrink: 0;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 0.82rem;
+      color: var(--text);
+      cursor: pointer;
+    }
+    .sample-btn:hover { border-color: var(--primary); color: var(--primary); }
+
+    main {
+      flex: 1;
+      overflow-y: auto;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      max-width: 860px;
+      width: 100%;
+      margin: 0 auto;
+    }
+    .welcome-empty {
+      margin: auto;
+      text-align: center;
+      color: var(--muted);
+      max-width: 440px;
+      padding: 24px 12px;
+    }
+    .welcome-empty h2 {
+      margin: 0 0 8px;
+      font-size: 1.2rem;
+      color: var(--text);
+    }
+    .welcome-empty p {
+      margin: 0;
+      font-size: 0.88rem;
+      line-height: 1.6;
+    }
+
+    .msg { display: flex; flex-direction: column; max-width: 88%; }
+    .msg.user { align-self: flex-end; }
+    .msg.bot { align-self: flex-start; width: 100%; max-width: 100%; }
+
+    .bubble {
+      padding: 12px 16px;
+      border-radius: 14px;
+      line-height: 1.65;
+      font-size: 0.95rem;
+    }
+    .msg.user .bubble {
+      background: var(--primary);
+      color: #ffffff;
+      border-bottom-right-radius: 4px;
+    }
+    .msg.bot .bubble {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-bottom-left-radius: 4px;
+    }
+
+    .bot-role-line {
+      display: none;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.75rem;
+      color: var(--muted);
+      margin-bottom: 8px;
+    }
+    .bot-role-line.show { display: flex; }
+
+    .status-line {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.84rem;
+      color: var(--muted);
+      margin-bottom: 8px;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--primary);
+      animation: pulse 1s infinite ease-in-out;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 0.3; transform: scale(0.85); }
+      50% { opacity: 1; transform: scale(1.1); }
+    }
+
+    .meta-box {
+      font-size: 0.8rem;
+      color: var(--muted);
+      background: var(--bg);
+      border-radius: 8px;
+      padding: 6px 10px;
+      margin-bottom: 10px;
+      display: none;
+    }
+    .meta-box.show { display: block; }
+
+    .answer-text {
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .doc-ref {
+      display: inline-block;
+      background: var(--badge-bg);
+      color: var(--badge-text);
+      font-size: 0.75rem;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 6px;
+      margin: 0 2px;
+      vertical-align: baseline;
+    }
+
+    .citations {
+      margin-top: 14px;
+      padding-top: 10px;
+      border-top: 1px dashed var(--border);
+      display: none;
+    }
+    .citations.show { display: block; }
+    .citations-title {
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--muted);
+      margin-bottom: 8px;
+    }
+    .citation-list { display: flex; flex-wrap: wrap; gap: 8px; }
+    .citation-card {
+      background: var(--primary-soft);
+      border: 1px solid #bfdbfe;
+      border-radius: 10px;
+      padding: 8px 10px;
+      font-size: 0.82rem;
+      max-width: 100%;
+    }
+    .citation-top { font-weight: 600; color: #1e40af; }
+    .citation-sub { color: var(--muted); font-size: 0.78rem; margin-top: 2px; }
+
+    .footer-meta {
+      margin-top: 10px;
+      font-size: 0.75rem;
+      color: var(--muted);
+      display: none;
+    }
+    .footer-meta.show { display: block; }
+
+    .error-box {
+      background: var(--error-bg);
+      color: var(--error-text);
+      padding: 8px 12px;
+      border-radius: 8px;
+      font-size: 0.86rem;
+      margin-top: 8px;
+      display: none;
+    }
+    .error-box.show { display: block; }
+
+    form.composer {
+      background: var(--surface);
+      border-top: 1px solid var(--border);
+      padding: 14px 20px;
+      display: flex;
+      gap: 10px;
+      justify-content: center;
+    }
+    .composer-inner {
+      display: flex;
+      gap: 8px;
+      width: 100%;
+      max-width: 820px;
+    }
+    input[type="text"] {
+      flex: 1;
+      padding: 11px 14px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      font-size: 0.95rem;
+      outline: none;
+    }
+    input[type="text"]:focus { border-color: var(--primary); }
+    button.send-btn, button.stop-btn {
+      padding: 0 18px;
+      border: none;
+      border-radius: 10px;
+      font-size: 0.92rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.send-btn { background: var(--primary); color: #ffffff; }
+    button.send-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    button.stop-btn { background: #ef4444; color: #ffffff; display: none; }
+    button.stop-btn.show { display: inline-block; }
+
+    @media (max-width: 820px) {
+      .sidebar {
+        position: fixed;
+        top: 0;
+        left: 0;
+        bottom: 0;
+        transform: translateX(-100%);
+      }
+      .sidebar.open { transform: translateX(0); }
+      .menu-btn, .sidebar-close-btn { display: inline-block; }
+      .session-del-btn { opacity: 1; }
+    }
+  </style>
+</head>
+<body>
+  <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
+
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-top">
+        <div class="sidebar-brand">
+          <span>DocCopilot</span>
+          <button type="button" class="sidebar-close-btn" id="sidebarCloseBtn" aria-label="ปิดแถบข้าง">×</button>
+        </div>
+        <button type="button" class="new-chat-btn" id="newChatBtn">+ แชทใหม่</button>
+      </div>
+      <div class="sidebar-label">ประวัติการสนทนา</div>
+      <div class="session-list" id="sessionList">
+        <div class="session-empty">กำลังโหลด...</div>
+      </div>
+    </aside>
+
+    <div class="main-area">
+      <div class="auth-bar" id="authBar">
+        <div class="auth-status">
+          <span>สิทธิ์ปัจจุบัน:</span>
+          <span class="role-badge role-guest" id="roleBadge">guest</span>
+          <span class="auth-user" id="authUserText"></span>
+        </div>
+        <div class="auth-right">
+          <form class="auth-form" id="loginForm">
+            <input type="text" id="usernameInput" placeholder="Username" autocomplete="username" required />
+            <input type="password" id="passwordInput" placeholder="Password" autocomplete="current-password" required />
+            <button type="submit" class="auth-btn login-btn" id="loginBtn">เข้าสู่ระบบ</button>
+          </form>
+          <button type="button" class="auth-btn logout-btn" id="logoutBtn" style="display: none;">ออกจากระบบ</button>
+          <div class="auth-hint" id="authHint">ทดสอบ: student1/stu1234 หรือ staff1/staff1234</div>
+          <div class="auth-error" id="authError"></div>
+        </div>
+      </div>
+
+      <header>
+        <div class="header-left">
+          <button type="button" class="menu-btn" id="menuBtn" aria-label="เปิดแถบประวัติ">☰</button>
+          <div class="brand">
+            DocCopilot <span class="pill">SSE Streaming</span>
+          </div>
+        </div>
+        <div class="controls">
+          <label>
+            <input type="checkbox" id="useRewrite" checked />
+            เปิดใช้ Query Rewriting
+          </label>
+        </div>
+      </header>
+
+      <div class="samples">
+        <button class="sample-btn" data-q="ปี 2 เทอม 2 สาย AI เรียนไรบ้าง">ปี 2 เทอม 2 สาย AI เรียนไรบ้าง</button>
+        <button class="sample-btn" data-q="INT270 เรียนเกี่ยวกับอะไร และต้องเรียนวิชาอะไรก่อนหน้า">INT270 เรียนอะไร + วิชาบังคับก่อน</button>
+        <button class="sample-btn" data-q="ค่าหอพักใน มจธ. เดือนละกี่บาท">เทสต์ Guardrail (ค่าหอพัก)</button>
+      </div>
+
+      <main id="chat"></main>
+
+      <form class="composer" id="form">
+        <div class="composer-inner">
+          <input
+            type="text"
+            id="queryInput"
+            placeholder="พิมพ์คำถามเกี่ยวกับเอกสารหลักสูตร..."
+            autocomplete="off"
+            required
+          />
+          <button type="submit" class="send-btn" id="sendBtn">ส่ง</button>
+          <button type="button" class="stop-btn" id="stopBtn">หยุด</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    const chatEl = document.getElementById("chat");
+    const formEl = document.getElementById("form");
+    const inputEl = document.getElementById("queryInput");
+    const sendBtn = document.getElementById("sendBtn");
+    const stopBtn = document.getElementById("stopBtn");
+    const newChatBtn = document.getElementById("newChatBtn");
+    const rewriteCheckbox = document.getElementById("useRewrite");
+
+    const sidebarEl = document.getElementById("sidebar");
+    const sidebarBackdropEl = document.getElementById("sidebarBackdrop");
+    const menuBtnEl = document.getElementById("menuBtn");
+    const sidebarCloseBtnEl = document.getElementById("sidebarCloseBtn");
+    const sessionListEl = document.getElementById("sessionList");
+
+    const roleBadgeEl = document.getElementById("roleBadge");
+    const authUserTextEl = document.getElementById("authUserText");
+    const loginFormEl = document.getElementById("loginForm");
+    const usernameInputEl = document.getElementById("usernameInput");
+    const passwordInputEl = document.getElementById("passwordInput");
+    const loginBtnEl = document.getElementById("loginBtn");
+    const logoutBtnEl = document.getElementById("logoutBtn");
+    const authHintEl = document.getElementById("authHint");
+    const authErrorEl = document.getElementById("authError");
+
+    const GUEST_USER = {
+      authenticated: false,
+      user_id: "anonymous",
+      username: "guest",
+      role: "guest",
+      allowed_roles: ["public"],
+    };
+
+    let abortController = null;
+    let currentSessionId = null;
+    let currentUser = GUEST_USER;
+    let sessionsCache = [];
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function renderAnswerHtml(rawText) {
+      let html = escapeHtml(rawText);
+      html = html.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+      html = html.replace(/\[DOC\s*(\d+)\]/g, '<span class="doc-ref">DOC $1</span>');
+      return html;
+    }
+
+    function getRoleBadgeClass(role) {
+      if (role === "staff") return "role-staff";
+      if (role === "student") return "role-student";
+      return "role-guest";
+    }
+
+    function formatSessionTime(isoStr) {
+      if (!isoStr) return "";
+      try {
+        const d = new Date(isoStr);
+        return d.toLocaleString("th-TH", {
+          day: "2-digit",
+          month: "short",
+          hour: "2-digit",
+          minute: "2-digit",
+        });
+      } catch {
+        return "";
+      }
+    }
+
+    function syncSessionUrl(sessionId) {
+      const url = new URL(window.location.href);
+      if (sessionId) {
+        url.searchParams.set("session", sessionId);
+      } else {
+        url.searchParams.delete("session");
+      }
+      window.history.replaceState({}, "", url);
+    }
+
+    function closeMobileSidebar() {
+      sidebarEl.classList.remove("open");
+      sidebarBackdropEl.classList.remove("show");
+    }
+
+    function renderWelcomeEmpty() {
+      chatEl.innerHTML = `
+        <div class="welcome-empty">
+          <h2>เริ่มการสนทนาใหม่</h2>
+          <p>พิมพ์คำถามเกี่ยวกับเอกสารหลักสูตร หรือเลือกคำถามตัวอย่างด้านบนได้เลย${
+            currentUser.authenticated
+              ? " ประวัติการคุยจะถูกบันทึกไว้ในแถบด้านซ้ายอัตโนมัติ"
+              : " (เข้าสู่ระบบด้านบนเพื่อบันทึกและเปิดดูประวัติการสนทนาย้อนหลัง)"
+          }</p>
+        </div>
+      `;
+    }
+
+    function clearWelcomeIfPresent() {
+      const welcome = chatEl.querySelector(".welcome-empty");
+      if (welcome) welcome.remove();
+    }
+
+    function resetChatSession() {
+      if (abortController) {
+        abortController.abort();
+      }
+      currentSessionId = null;
+      syncSessionUrl(null);
+      renderWelcomeEmpty();
+      renderSessions(sessionsCache);
+    }
+
+    function showAuthError(msg) {
+      if (!msg) {
+        authErrorEl.textContent = "";
+        authErrorEl.classList.remove("show");
+        return;
+      }
+      authErrorEl.textContent = msg;
+      authErrorEl.classList.add("show");
+    }
+
+    function renderAuthUi(user = GUEST_USER) {
+      currentUser = user || GUEST_USER;
+      const authenticated = Boolean(currentUser.authenticated);
+      const role = currentUser.role || "guest";
+      const username = currentUser.username || "";
+
+      roleBadgeEl.textContent = role;
+      roleBadgeEl.className = `role-badge ${getRoleBadgeClass(role)}`;
+
+      if (authenticated && username) {
+        authUserTextEl.textContent = `(${username})`;
+        loginFormEl.style.display = "none";
+        authHintEl.style.display = "none";
+        logoutBtnEl.style.display = "inline-block";
+        showAuthError("");
+      } else {
+        authUserTextEl.textContent = "";
+        loginFormEl.style.display = "flex";
+        authHintEl.style.display = "block";
+        logoutBtnEl.style.display = "none";
+      }
+    }
+
+    function renderSessions(sessions) {
+      sessionsCache = Array.isArray(sessions) ? sessions : [];
+
+      if (!currentUser.authenticated) {
+        sessionListEl.innerHTML = `<div class="session-empty">เข้าสู่ระบบเพื่อบันทึกและดูประวัติการสนทนา</div>`;
+        return;
+      }
+
+      if (sessionsCache.length === 0) {
+        sessionListEl.innerHTML = `<div class="session-empty">ยังไม่มีประวัติการสนทนา<br />เริ่มพิมพ์คำถามเพื่อสร้างห้องแรก</div>`;
+        return;
+      }
+
+      sessionListEl.innerHTML = sessionsCache
+        .map((s) => {
+          const isActive = s.session_id === currentSessionId ? " active" : "";
+          const title = s.title && s.title.trim() ? s.title.trim() : "แชทไม่มีชื่อ";
+          const timeLabel = formatSessionTime(s.updated_at || s.created_at);
+          return `
+            <div class="session-item${isActive}" data-session-id="${escapeHtml(s.session_id)}">
+              <div class="session-info">
+                <div class="session-title" title="${escapeHtml(title)}">${escapeHtml(title)}</div>
+                ${timeLabel ? `<div class="session-time">${escapeHtml(timeLabel)}</div>` : ""}
+              </div>
+              <button
+                type="button"
+                class="session-del-btn"
+                data-del-id="${escapeHtml(s.session_id)}"
+                title="ลบห้องแชทนี้"
+                aria-label="ลบห้องแชทนี้"
+              >×</button>
+            </div>
+          `;
+        })
+        .join("");
+    }
+
+    async function loadSessions() {
+      if (!currentUser.authenticated) {
+        renderSessions([]);
+        return [];
+      }
+      try {
+        const res = await fetch("/sessions", {
+          method: "GET",
+          credentials: "same-origin",
+        });
+        if (res.status === 401) {
+          await logout();
+          return [];
+        }
+        if (!res.ok) {
+          renderSessions([]);
+          return [];
+        }
+        const data = await res.json();
+        renderSessions(data);
+        return data;
+      } catch {
+        renderSessions([]);
+        return [];
+      }
+    }
+
+    async function openSession(sessionId) {
+      if (!sessionId) return;
+      if (abortController) {
+        abortController.abort();
+      }
+      try {
+        const res = await fetch(`/sessions/${encodeURIComponent(sessionId)}/messages`, {
+          method: "GET",
+          credentials: "same-origin",
+        });
+        if (res.status === 401) {
+          await logout();
+          showAuthError("เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่");
+          return;
+        }
+        if (!res.ok) {
+          // ถ้าห้องถูกลบไปแล้วหรือไม่มีสิทธิ์ ให้กลับไปหน้าแชทใหม่แทน
+          resetChatSession();
+          return;
+        }
+        const data = await res.json();
+        currentSessionId = data.session_id;
+        syncSessionUrl(currentSessionId);
+        chatEl.innerHTML = "";
+
+        const messages = Array.isArray(data.messages) ? data.messages : [];
+        if (messages.length === 0) {
+          renderWelcomeEmpty();
+        } else {
+          for (const msg of messages) {
+            if (msg.role === "user") {
+              addUserBubble(msg.content);
+            } else {
+              addHistoryBotBubble(msg.content);
+            }
+          }
+        }
+        renderSessions(sessionsCache);
+        closeMobileSidebar();
+        inputEl.focus();
+      } catch {
+        resetChatSession();
+      }
+    }
+
+    async function deleteSession(sessionId) {
+      if (!sessionId) return;
+      try {
+        const res = await fetch(`/sessions/${encodeURIComponent(sessionId)}`, {
+          method: "DELETE",
+          credentials: "same-origin",
+        });
+        if (res.status === 401) {
+          await logout();
+          return;
+        }
+        if (!res.ok) return;
+        if (currentSessionId === sessionId) {
+          resetChatSession();
+        }
+        await loadSessions();
+      } catch {
+        // ignore network error
+      }
+    }
+
+    async function loadCurrentUser() {
+      try {
+        const res = await fetch("/me", {
+          method: "GET",
+          credentials: "same-origin",
+        });
+        if (res.status === 401) {
+          await logout();
+          return;
+        }
+        if (!res.ok) {
+          renderAuthUi(GUEST_USER);
+          renderSessions([]);
+          renderWelcomeEmpty();
+          return;
+        }
+        const data = await res.json();
+        renderAuthUi(data);
+        const sessions = await loadSessions();
+
+        // ถ้ารีเฟรชหน้าและมี ?session=<id> อยู่ใน URL ให้เปิดห้องเดิมต่อให้อัตโนมัติ
+        const urlSessionId = new URLSearchParams(window.location.search).get("session");
+        if (data.authenticated && urlSessionId && sessions.some((s) => s.session_id === urlSessionId)) {
+          await openSession(urlSessionId);
+        } else {
+          syncSessionUrl(null);
+          renderWelcomeEmpty();
+        }
+      } catch {
+        renderAuthUi(GUEST_USER);
+        renderSessions([]);
+        renderWelcomeEmpty();
+      }
+    }
+
+    async function login(username, password) {
+      showAuthError("");
+      loginBtnEl.disabled = true;
+      try {
+        const res = await fetch("/login", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username, password }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          showAuthError(data.detail || "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง");
+          return;
+        }
+        usernameInputEl.value = "";
+        passwordInputEl.value = "";
+        renderAuthUi(data);
+        resetChatSession();
+        await loadSessions();
+      } catch {
+        showAuthError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้");
+      } finally {
+        loginBtnEl.disabled = false;
+      }
+    }
+
+    async function logout() {
+      try {
+        await fetch("/logout", {
+          method: "POST",
+          credentials: "same-origin",
+        });
+      } catch {
+        // ถึงเซิร์ฟเวอร์ติดต่อไม่ได้ก็ยังรีเซ็ตหน้า UI กลับเป็น guest
+      }
+      renderAuthUi(GUEST_USER);
+      sessionsCache = [];
+      resetChatSession();
+      renderSessions([]);
+    }
+
+    function scrollToBottom() {
+      chatEl.scrollTop = chatEl.scrollHeight;
+    }
+
+    function addUserBubble(text) {
+      clearWelcomeIfPresent();
+      const wrap = document.createElement("div");
+      wrap.className = "msg user";
+      wrap.innerHTML = `<div class="bubble">${escapeHtml(text)}</div>`;
+      chatEl.appendChild(wrap);
+      scrollToBottom();
+    }
+
+    function addHistoryBotBubble(text) {
+      clearWelcomeIfPresent();
+      const wrap = document.createElement("div");
+      wrap.className = "msg bot";
+      wrap.innerHTML = `
+        <div class="bubble">
+          <div class="answer-text">${renderAnswerHtml(text)}</div>
+        </div>
+      `;
+      chatEl.appendChild(wrap);
+      scrollToBottom();
+    }
+
+    function createBotBubble() {
+      clearWelcomeIfPresent();
+      const wrap = document.createElement("div");
+      wrap.className = "msg bot";
+      wrap.innerHTML = `
+        <div class="bubble">
+          <div class="bot-role-line"></div>
+          <div class="status-line">
+            <span class="dot"></span>
+            <span class="status-text">กำลังเชื่อมต่อ...</span>
+          </div>
+          <div class="meta-box"></div>
+          <div class="answer-text"></div>
+          <div class="error-box"></div>
+          <div class="citations">
+            <div class="citations-title">แหล่งอ้างอิงที่ยืนยันจากฐานข้อมูล</div>
+            <div class="citation-list"></div>
+          </div>
+          <div class="footer-meta"></div>
+        </div>
+      `;
+      chatEl.appendChild(wrap);
+      scrollToBottom();
+
+      return {
+        roleLine: wrap.querySelector(".bot-role-line"),
+        statusLine: wrap.querySelector(".status-line"),
+        statusText: wrap.querySelector(".status-text"),
+        metaBox: wrap.querySelector(".meta-box"),
+        answerText: wrap.querySelector(".answer-text"),
+        errorBox: wrap.querySelector(".error-box"),
+        citationsBox: wrap.querySelector(".citations"),
+        citationList: wrap.querySelector(".citation-list"),
+        footerMeta: wrap.querySelector(".footer-meta"),
+      };
+    }
+
+    function parseSseBlock(block) {
+      let eventName = "message";
+      const dataLines = [];
+      for (const line of block.split(/\r?\n/)) {
+        if (line.startsWith("event:")) {
+          eventName = line.slice(6).trim();
+        } else if (line.startsWith("data:")) {
+          dataLines.push(line.slice(5).trim());
+        }
+      }
+      if (dataLines.length === 0) return null;
+      try {
+        return { event: eventName, data: JSON.parse(dataLines.join("\n")) };
+      } catch {
+        return null;
+      }
+    }
+
+    function setStreamingState(active) {
+      sendBtn.disabled = active;
+      inputEl.disabled = active;
+      stopBtn.classList.toggle("show", active);
+    }
+
+    async function sendQuery(query) {
+      if (!query.trim() || abortController) return;
+
+      addUserBubble(query);
+      const bot = createBotBubble();
+
+      abortController = new AbortController();
+      setStreamingState(true);
+
+      let fullAnswer = "";
+      let retrievalMs = null;
+      let streamDone = false;
+      const metaParts = [];
+
+      function updateMeta() {
+        if (metaParts.length > 0) {
+          bot.metaBox.innerHTML = metaParts.join("<br />");
+          bot.metaBox.classList.add("show");
+        }
+      }
+
+      function handleEvent(evt) {
+        const { event, data } = evt;
+
+        if (event === "meta") {
+          if (data.session_id) {
+            currentSessionId = data.session_id;
+            if (currentUser.authenticated) {
+              syncSessionUrl(currentSessionId);
+            }
+          }
+          const role = data.user_role || "guest";
+          const badgeCls = getRoleBadgeClass(role);
+          bot.roleLine.innerHTML = `<span>ค้นด้วยสิทธิ์:</span><span class="role-badge ${badgeCls}">${escapeHtml(role)}</span>`;
+          bot.roleLine.classList.add("show");
+        } else if (event === "status") {
+          bot.statusText.textContent = data.message || "กำลังประมวลผล...";
+        } else if (event === "rewrite") {
+          if (data.was_rewritten && data.search_query) {
+            metaParts.push(`<strong>คำค้นที่ปรับแล้ว:</strong> ${escapeHtml(data.search_query)}`);
+            updateMeta();
+          }
+        } else if (event === "sources") {
+          retrievalMs = data.retrieval_ms;
+          const sec = (data.retrieval_ms / 1000).toFixed(2);
+          metaParts.push(`<strong>ค้นเจอเอกสาร:</strong> ${data.count} ก้อน (${sec} วินาที)`);
+          updateMeta();
+        } else if (event === "delta") {
+          bot.statusLine.style.display = "none";
+          fullAnswer += data.text || "";
+          bot.answerText.innerHTML = renderAnswerHtml(fullAnswer);
+          scrollToBottom();
+        } else if (event === "done") {
+          streamDone = true;
+          bot.statusLine.style.display = "none";
+
+          if (Array.isArray(data.citations) && data.citations.length > 0) {
+            bot.citationList.innerHTML = data.citations
+              .map(
+                (c) => `
+                  <div class="citation-card">
+                    <div class="citation-top">[DOC ${escapeHtml(c.doc_no)}] ${escapeHtml(c.filename)} • ${escapeHtml(c.page_label)}</div>
+                    ${c.section_title ? `<div class="citation-sub">${escapeHtml(c.section_title)}</div>` : ""}
+                  </div>
+                `
+              )
+              .join("");
+            bot.citationsBox.classList.add("show");
+          }
+
+          const llmSec = ((data.latency_ms || 0) / 1000).toFixed(2);
+          const retPart = retrievalMs != null ? `Retrieval ${(retrievalMs / 1000).toFixed(2)} วิ • ` : "";
+          const fbPart = data.used_fallback ? " (Fallback)" : "";
+          bot.footerMeta.textContent = `Model: ${data.model_used}${fbPart} • ${retPart}LLM ${llmSec} วิ`;
+          bot.footerMeta.classList.add("show");
+          scrollToBottom();
+        } else if (event === "error") {
+          bot.statusLine.style.display = "none";
+          bot.errorBox.textContent = data.message || "เกิดข้อผิดพลาดจากเซิร์ฟเวอร์";
+          bot.errorBox.classList.add("show");
+        }
+      }
+
+      try {
+        const res = await fetch("/ask/stream", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            query,
+            use_rewrite: rewriteCheckbox.checked,
+            session_id: currentSessionId,
+          }),
+          signal: abortController.signal,
+        });
+
+        if (res.status === 401) {
+          await logout();
+          showAuthError("เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่");
+          return;
+        }
+
+        if (!res.ok || !res.body) {
+          throw new Error(`HTTP ${res.status}: ไม่สามารถเชื่อมต่อสตรีมได้`);
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder("utf-8");
+        let buffer = "";
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+
+          buffer += decoder.decode(value, { stream: true });
+          const blocks = buffer.split(/\r?\n\r?\n/);
+          buffer = blocks.pop() || "";
+
+          for (const block of blocks) {
+            const parsed = parseSseBlock(block);
+            if (parsed) handleEvent(parsed);
+          }
+        }
+
+        if (buffer.trim()) {
+          const parsed = parseSseBlock(buffer);
+          if (parsed) handleEvent(parsed);
+        }
+
+        // อัปเดตรายการห้องแชทด้านซ้ายหลังตอบจบ (ห้องใหม่จะโผล่บนสุดทันที)
+        if (streamDone && currentUser.authenticated) {
+          await loadSessions();
+        }
+      } catch (err) {
+        bot.statusLine.style.display = "none";
+        if (err.name === "AbortError") {
+          bot.errorBox.textContent = "หยุดการรับคำตอบแล้ว";
+        } else {
+          bot.errorBox.textContent = err.message || "เชื่อมต่อเซิร์ฟเวอร์ไม่ได้";
+        }
+        bot.errorBox.classList.add("show");
+      } finally {
+        abortController = null;
+        setStreamingState(false);
+        inputEl.focus();
+      }
+    }
+
+    formEl.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const q = inputEl.value.trim();
+      if (!q) return;
+      inputEl.value = "";
+      sendQuery(q);
+    });
+
+    stopBtn.addEventListener("click", () => {
+      if (abortController) abortController.abort();
+    });
+
+    newChatBtn.addEventListener("click", () => {
+      resetChatSession();
+      closeMobileSidebar();
+      inputEl.focus();
+    });
+
+    sessionListEl.addEventListener("click", (e) => {
+      const delBtn = e.target.closest(".session-del-btn");
+      if (delBtn) {
+        e.stopPropagation();
+        deleteSession(delBtn.dataset.delId);
+        return;
+      }
+      const item = e.target.closest(".session-item");
+      if (item && item.dataset.sessionId) {
+        openSession(item.dataset.sessionId);
+      }
+    });
+
+    menuBtnEl.addEventListener("click", () => {
+      sidebarEl.classList.add("open");
+      sidebarBackdropEl.classList.add("show");
+    });
+    sidebarCloseBtnEl.addEventListener("click", closeMobileSidebar);
+    sidebarBackdropEl.addEventListener("click", closeMobileSidebar);
+
+    document.querySelectorAll(".sample-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        sendQuery(btn.dataset.q);
+      });
+    });
+
+    loginFormEl.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const username = usernameInputEl.value.trim();
+      const password = passwordInputEl.value;
+      if (!username || !password) return;
+      login(username, password);
+    });
+
+    logoutBtnEl.addEventListener("click", () => {
+      logout();
+    });
+
+    loadCurrentUser();
+  </script>
+</body>
+</html>

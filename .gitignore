@@ -1,0 +1,15 @@
+# Secrets & local config
+.env
+
+# Python virtual environment & caches
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Raw documents, eval outputs & OS files
+*.pdf
+evals/results/
+eval_results*.json
+eval_hard_*.json
+.DS_Store

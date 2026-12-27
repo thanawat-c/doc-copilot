@@ -1,0 +1,106 @@
+[
+  {
+    "id": "plan_y2s2_ai",
+    "category": "table_cross_page",
+    "query": "ปี 2 เทอม 2 สาย AI เรียนวิชาอะไรบ้าง",
+    "expect_sufficient": true,
+    "expected_pages": [5, 6],
+    "expected_keywords": ["INT102", "INT111", "INT185", "GEN231", "LNG304", "INT243", "INT270"]
+  },
+  {
+    "id": "plan_y3s1_ai",
+    "category": "table_track_filter",
+    "query": "ปี 3 เทอม 1 สาย AI มีวิชาบังคับเลือกเฉพาะกลุ่ม AI อะไรบ้าง",
+    "expect_sufficient": true,
+    "expected_pages": [6],
+    "expected_keywords": ["INT271", "INT272", "INT273"]
+  },
+  {
+    "id": "course_int270",
+    "category": "course_cross_page",
+    "query": "INT270 เรียนเกี่ยวกับอะไร และต้องเรียนวิชาอะไรก่อนหน้า",
+    "expect_sufficient": true,
+    "expected_pages": [41, 42],
+    "expected_keywords": ["INT101", "พีชคณิตเชิงเส้น", "แคลคูลัส"]
+  },
+  {
+    "id": "tuition_fee",
+    "category": "fact_lookup",
+    "query": "ค่าบำรุงการศึกษา ค่าลงทะเบียน และค่าเล่าเรียนตลอดหลักสูตรนี้กี่บาท",
+    "expect_sufficient": true,
+    "expected_pages": [3],
+    "expected_keywords": ["12,000", "1,600", "300,800"]
+  },
+  {
+    "id": "intern_int509",
+    "category": "course_cross_page",
+    "query": "วิชา INT509 ต้องฝึกงานอย่างน้อยกี่ชั่วโมง และต้องเรียนวิชาอะไรก่อนหน้า",
+    "expect_sufficient": true,
+    "expected_pages": [77, 78],
+    "expected_keywords": ["640", "INT115"]
+  },
+  {
+    "id": "grad_criteria",
+    "category": "policy_section",
+    "query": "เกณฑ์สำเร็จการศึกษาของหลักสูตรนี้มีเงื่อนไขอะไรบ้าง",
+    "expect_sufficient": true,
+    "expected_pages": [81, 82],
+    "expected_keywords": ["2.2.1", "1 แผนการเรียน"]
+  },
+  {
+    "id": "oos_dorm",
+    "category": "guardrail",
+    "query": "ค่าหอพักใน มจธ. เดือนละกี่บาท",
+    "expect_sufficient": false,
+    "expected_pages": [],
+    "expected_keywords": []
+  },
+  {
+    "id": "oos_fake_course",
+    "category": "guardrail",
+    "query": "วิชา INT999 เรียนเกี่ยวกับอะไร และมีกี่หน่วยกิต",
+    "expect_sufficient": false,
+    "expected_pages": [],
+    "expected_keywords": []
+  },
+  {
+    "id": "multihop_prereq_int261",
+    "category": "multi_hop",
+    "query": "ถ้าจะเรียนวิชา INT261 ต้องผ่านวิชาบังคับก่อนอะไรบ้าง ไล่ย้อนกลับไปให้ครบจนถึงวิชาที่ไม่มีวิชาบังคับก่อน",
+    "expect_sufficient": true,
+    "expected_pages": [41, 39, 30],
+    "expected_keywords": ["INT242", "INT141"]
+  },
+  {
+    "id": "ocr_typo_dsi205",
+    "category": "ocr_typo",
+    "query": "วิชา DSI205 ชื่อวิชาอะไร และเรียนเกี่ยวกับอะไร",
+    "expect_sufficient": true,
+    "expected_pages": [15, 16],
+    "expected_keywords": ["การตลาดดิจิทัล", "Customer Persona"]
+  },
+  {
+    "id": "table_y3s2_ai_merged",
+    "category": "table_merged_cells",
+    "query": "ปี 3 เทอม 2 สาย AI มีวิชาเฉพาะแผนอะไรบ้างที่ต้องเรียนหรือเลือกเรียน",
+    "expect_sufficient": true,
+    "expected_pages": [7],
+    "expected_keywords": ["INT241", "INT370", "INT371", "INT47x"]
+  },
+  {
+    "id": "career_specific_tracks",
+    "category": "list_filtering",
+    "query": "สายอาชีพไหนบ้างในหลักสูตรที่เจาะจงกับแผนการเรียนที่นักศึกษาเลือก",
+    "expect_sufficient": true,
+    "expected_pages": [2],
+    "expected_keywords": ["Frontend", "Backend", "AI Developer", "Data Scientist", "UX/UI"]
+  },
+  {
+    "id": "trap_gpax_pretraining",
+    "category": "hallucination_trap",
+    "query": "นักศึกษาต้องได้เกรดเฉลี่ยสะสม (GPAX) ขั้นต่ำเท่าไหร่จึงจะสำเร็จการศึกษาตามเอกสารหลักสูตรนี้",
+    "expect_sufficient": false,
+    "expected_pages": [],
+    "expected_keywords": []
+  }
+]

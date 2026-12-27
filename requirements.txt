@@ -1,0 +1,20 @@
+# Web API & Server
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+pydantic>=2.10.0
+python-dotenv>=1.0.0
+
+# Database (PostgreSQL + pgvector)
+psycopg[binary]>=3.2.0
+psycopg-pool>=3.2.0
+pgvector>=0.3.0
+
+# Auth & Security
+PyJWT>=2.10.0
+argon2-cffi>=23.1.0
+
+# RAG, NLP & PDF
+openai>=1.60.0
+sentence-transformers>=3.0.0
+pypdf>=5.0.0
+pythainlp>=5.0.0
