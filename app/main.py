@@ -9,7 +9,7 @@ from openai import AsyncOpenAI, OpenAI
 from sentence_transformers import CrossEncoder, SentenceTransformer
 
 from app.api.routes import auth, chat, health, sessions
-from app.core.config import load_llm_settings, load_settings
+from app.core.config import load_llm_settings, load_settings, validate_settings
 from app.core.db import create_pool
 from app.core.resources import AppResources
 from app.services.memory import ensure_chat_tables
@@ -29,6 +29,7 @@ async def lifespan(app: FastAPI):
     """Startup: โหลดโมเดลและเปิด DB Pool ครั้งเดียว | Shutdown: ปิดสายเชื่อมให้เรียบร้อย"""
     cfg = load_settings()
     llm_cfg = load_llm_settings()
+    validate_settings(cfg, llm_cfg)
 
     print("[Startup] กำลังเปิด PostgreSQL Connection Pool...")
     pool = create_pool(cfg.db_dsn, min_size=cfg.db_pool_min, max_size=cfg.db_pool_max)

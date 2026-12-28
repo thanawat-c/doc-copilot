@@ -1,11 +1,32 @@
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass
 
 from dotenv import load_dotenv
 
+from app.core.logging import log_event
+
 load_dotenv()
+
+VALID_APP_ENVS = {"development", "production", "test"}
+INSECURE_SECRET_VALUES = {
+    "",
+    "dev-secret",
+    "dev-secret-change-me",
+    "dev-only-insecure-secret-please-set-env",
+    "change-this-to-a-long-random-secret",
+    "วางค่าที่สุ่มได้จากคำสั่งด้านบนตรงนี้",
+    "changeme",
+    "change-me",
+    "secret",
+    "your-secret-key",
+}
+
+
+class ConfigError(RuntimeError):
+    """โยน error ทันทีตอนสตาร์ทเมื่อตั้งค่าไม่ครบหรือไม่ปลอดภัย"""
 
 
 @dataclass(frozen=True)
@@ -37,7 +58,10 @@ DOC_PROFILES: dict[str, DocProfile] = {
 
 @dataclass(frozen=True)
 class Settings:
+    app_env: str
     db_dsn: str
+    jwt_secret_key: str
+    cookie_secure: bool
     embed_model: str
     embed_dim: int
     embed_max_tokens: int
@@ -91,7 +115,10 @@ def _env_bool(name: str, default: bool) -> bool:
 
 def load_settings() -> Settings:
     return Settings(
+        app_env=os.getenv("APP_ENV", "development").strip().lower(),
         db_dsn=_require_env("DB_DSN"),
+        jwt_secret_key=os.getenv("JWT_SECRET_KEY", "").strip(),
+        cookie_secure=_env_bool("COOKIE_SECURE", False),
         embed_model=os.getenv("EMBED_MODEL", "intfloat/multilingual-e5-small").strip(),
         embed_dim=_env_int("EMBED_DIM", 384),
         embed_max_tokens=_env_int("EMBED_MAX_TOKENS", 512),
@@ -161,3 +188,57 @@ def load_llm_settings() -> LLMSettings:
         rewrite_reasoning_effort=_env_effort("LLM_REWRITE_REASONING_EFFORT", "none"),
         max_retries=_env_int("LLM_MAX_RETRIES", 0),
     )
+
+
+def validate_settings(
+    settings: Settings,
+    llm_settings: LLMSettings | None = None,
+) -> None:
+    """ตรวจสอบความถูกต้องและความปลอดภัยของค่าตั้งต้นแบบ Fail-Fast ตอนเปิดเซิร์ฟเวอร์"""
+    errors: list[str] = []
+    env = (settings.app_env or "").strip().lower()
+
+    # 1. เช็กชื่อ environment ป้องกันพิมพ์ผิด เช่น "prod"
+    if env not in VALID_APP_ENVS:
+        errors.append(
+            f"APP_ENV='{settings.app_env}' ไม่ถูกต้อง (ต้องเป็นหนึ่งใน {sorted(VALID_APP_ENVS)})"
+        )
+
+    # 2. เช็กฐานข้อมูลและ LLM API Key (ทุกโหมดยกเว้น unit test ที่ไม่ได้ต่อ DB)
+    if env != "test":
+        db_url = (settings.db_dsn or "").strip()
+        if not db_url.startswith(("postgresql://", "postgres://")):
+            errors.append("DB_DSN ต้องตั้งค่าและขึ้นต้นด้วย postgresql://")
+
+        if llm_settings is not None:
+            api_key = (llm_settings.api_key or "").strip()
+            if not api_key or api_key == "your-api-key-here":
+                errors.append("LLM_API_KEY ห้ามว่างหรือใช้ค่าตัวอย่าง")
+
+    # 3. กฎเข้มงวดเฉพาะโหมด Production
+    jwt_secret = (settings.jwt_secret_key or "").strip()
+    is_weak_secret = (
+        jwt_secret.lower() in INSECURE_SECRET_VALUES or len(jwt_secret) < 32
+    )
+
+    if env == "production":
+        if is_weak_secret:
+            errors.append(
+                "JWT_SECRET_KEY ในโหมด production ห้ามใช้ค่าเริ่มต้นและต้องยาวอย่างน้อย 32 ตัวอักษร"
+            )
+        if not settings.cookie_secure:
+            errors.append(
+                "COOKIE_SECURE ในโหมด production ต้องเป็น true (บังคับส่ง Cookie ผ่าน HTTPS)"
+            )
+    elif env == "development" and is_weak_secret:
+        # โหมด dev ยอมให้รันต่อได้ แต่พ่น Warning ลง JSON Log เตือนไว้
+        log_event(
+            "config_warning",
+            level=logging.WARNING,
+            app_env=env,
+            detail="กำลังใช้ JWT_SECRET_KEY สำหรับ development (ห้ามใช้ขึ้น production)",
+        )
+
+    if errors:
+        bullet_list = "\n  - ".join(errors)
+        raise ConfigError(f"การตั้งค่าระบบไม่ผ่านเกณฑ์ (APP_ENV={env}):\n  - {bullet_list}")
